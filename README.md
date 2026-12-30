@@ -52,6 +52,9 @@ SKIP_CLONE=1 bash build-xrdp-h264.sh --build-only
 | `OUT_DIR` | `$BUILD_DIR/debs` | `.deb` 包输出目录 |
 | `JOBS` | `min(nproc, 16)` | `make` 并行度 |
 | `NON_ROOT_XRDP` | `1` | 安装时启用非 root `xrdp` 运行账号配置 |
+| `DESKTOP_FIXES` | `1` | 安装时自动应用 `grdctl`（仅 GNOME）、`Xwrapper`、Polkit（含 `colord`/`flatpak`/KDE）、`pam_env` 修复；在无 GNOME/Polkit 的容器里自动跳过 |
+| `FIX_THEME` | `0` | 设为 `1`（或传 `--fix-theme`）写入多会话冲突弹窗及 Ubuntu 24.04 GNOME 黑屏规避脚本 |
+| `INSTALL_GNOME_TWEAKS` | `0` | 设为 `1`（或传 `--gnome-tweaks`）在 GNOME 环境下自动安装 `gnome-tweaks` |
 | `RESTART_SERVICE` | `1` | 安装完成后是否自动重启 `xrdp` 服务 |
 | `SKIP_DEPS` | `0` | 设为 `1` 时跳过 `apt-get install` 依赖安装 |
 

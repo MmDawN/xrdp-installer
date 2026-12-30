@@ -17,6 +17,9 @@
 #   OUT_DIR="$BUILD_DIR/debs" Output directory for generated .deb packages
 #   JOBS=16                   Parallel make jobs (default: min(nproc, 16))
 #   NON_ROOT_XRDP=1           Apply non-root xrdp runtime_user/group config on install (default: 1)
+#   DESKTOP_FIXES=1           Apply grdctl, Xwrapper, Polkit & pam_env fixes (default: 1, auto-guarded)
+#   FIX_THEME=0               Write multi-session warning / GNOME 24.04 workaround (default: 0)
+#   INSTALL_GNOME_TWEAKS=0    Install gnome-tweaks when GNOME is detected (default: 0)
 #   RESTART_SERVICE=1         Restart xrdp services after install (default: 1)
 #   SKIP_DEPS=0               Skip apt-get install of build prerequisites (default: 0)
 
@@ -31,8 +34,14 @@ for arg in "$@"; do
     --install)
       MODE="install"
       ;;
+    --fix-theme)
+      FIX_THEME=1
+      ;;
+    --gnome-tweaks)
+      INSTALL_GNOME_TWEAKS=1
+      ;;
     -h|--help)
-      sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'
+      sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     *)
@@ -46,6 +55,9 @@ done
 BUILD_DIR="${BUILD_DIR:-$PWD}"
 OUT_DIR="${OUT_DIR:-$BUILD_DIR/debs}"
 NON_ROOT_XRDP="${NON_ROOT_XRDP:-1}"
+DESKTOP_FIXES="${DESKTOP_FIXES:-1}"
+FIX_THEME="${FIX_THEME:-0}"
+INSTALL_GNOME_TWEAKS="${INSTALL_GNOME_TWEAKS:-0}"
 RESTART_SERVICE="${RESTART_SERVICE:-1}"
 SKIP_DEPS="${SKIP_DEPS:-0}"
 SKIP_CLONE="${SKIP_CLONE:-0}"
@@ -53,6 +65,7 @@ XRDP_TAG="${XRDP_TAG:-}"
 XORGXRDP_TAG="${XORGXRDP_TAG:-}"
 XRDP_SRC_DIR="${XRDP_SRC_DIR:-}"
 XORGXRDP_SRC_DIR="${XORGXRDP_SRC_DIR:-}"
+DesktopVer="${XDG_CURRENT_DESKTOP:-}"
 
 # Cap default parallelism at 16 to avoid memory spikes on 144/256-core hosts
 DETECTED_JOBS="$(nproc 2>/dev/null || echo 4)"
@@ -289,6 +302,161 @@ backup_config() {
   log "Backed up existing /etc/xrdp configs to $CONFIG_BACKUP"
 }
 
+check_grdctl() {
+  if command -v grdctl >/dev/null 2>&1 && systemctl list-unit-files gnome-remote-desktop.service >/dev/null 2>&1; then
+    log "GNOME Remote Desktop detected; moving its RDP ports to 3390/3391 and disabling..."
+    sudo grdctl --system rdp disable || true
+    sudo grdctl --system rdp set-port 3390 || true
+    grdctl rdp disable || true
+    grdctl rdp set-port 3391 || true
+  fi
+}
+
+allow_console() {
+  log "Configuring /etc/X11/Xwrapper.config (allowed_users=anybody)..."
+  if [ -f /etc/X11/Xwrapper.config ]; then
+    sudo sed -i 's/^allowed_users=console/allowed_users=anybody/' /etc/X11/Xwrapper.config
+  else
+    sudo tee /etc/X11/Xwrapper.config >/dev/null <<'EOF'
+allowed_users=anybody
+EOF
+  fi
+}
+
+create_polkit() {
+  if ! command -v pkaction >/dev/null 2>&1; then
+    return
+  fi
+  local pkver
+  pkver="$(pkaction --version | awk '{print $3}')"
+  log "Configuring Polkit rules (pkaction version: $pkver)..."
+
+  if [ "$(printf '%s\n' "0.106" "$pkver" | sort -V | head -n1)" = "0.106" ] && [ "$pkver" != "0.106" ]; then
+    sudo mkdir -p /etc/polkit-1/rules.d
+    if [ ! -f /etc/polkit-1/rules.d/45-allow-colord.rules ]; then
+      sudo tee /etc/polkit-1/rules.d/45-allow-colord.rules >/dev/null <<'EOF'
+polkit.addRule(function(action, subject) {
+  if ((action.id == "org.freedesktop.color-manager.create-device" ||
+       action.id == "org.freedesktop.color-manager.create-profile" ||
+       action.id == "org.freedesktop.color-manager.delete-device" ||
+       action.id == "org.freedesktop.color-manager.delete-profile" ||
+       action.id == "org.freedesktop.color-manager.modify-device" ||
+       action.id == "org.freedesktop.color-manager.modify-profile") &&
+      (subject.isInGroup("users") || subject.isInGroup("sudo"))) {
+    return polkit.Result.YES;
+  }
+});
+EOF
+    fi
+    sudo tee /etc/polkit-1/rules.d/48-allow-flatpak.rules >/dev/null <<'EOF'
+polkit.addRule(function(action, subject) {
+  if (action.id == "org.freedesktop.Flatpak.modify-repo" &&
+      subject.isInGroup("sudo")) {
+    return polkit.Result.YES;
+  }
+});
+EOF
+    if [[ "$DesktopVer" == *"KDE"* ]]; then
+      sudo tee /etc/polkit-1/rules.d/49-allow-KDE-Power.rules >/dev/null <<'EOF'
+polkit.addRule(function(action, subject) {
+  if (["org.freedesktop.login1.power-off",
+       "org.freedesktop.login1.power-off-multiple-sessions",
+       "org.freedesktop.login1.reboot",
+       "org.freedesktop.login1.reboot-multiple-sessions"].indexOf(action.id) >= 0) {
+    return polkit.Result.YES;
+  }
+});
+EOF
+      sudo tee /etc/polkit-1/rules.d/45-allow-networkmanager-xrdp.rules >/dev/null <<'EOF'
+polkit.addRule(function(action, subject) {
+  if ((action.id == "org.freedesktop.NetworkManager.network-control" ||
+       action.id == "org.freedesktop.NetworkManager.wifi.scan") &&
+      subject.isInGroup("sudo")) {
+    return polkit.Result.YES;
+  }
+});
+EOF
+    fi
+  else
+    sudo mkdir -p /etc/polkit-1/localauthority/50-local.d
+    sudo tee /etc/polkit-1/localauthority/50-local.d/45-allow-colord.pkla >/dev/null <<'EOF'
+[Allow Colord all Users]
+Identity=unix-user:*
+Action=org.freedesktop.color-manager.create-device;org.freedesktop.color-manager.create-profile;org.freedesktop.color-manager.delete-device;org.freedesktop.color-manager.delete-profile;org.freedesktop.color-manager.modify-device;org.freedesktop.color-manager.modify-profile
+ResultAny=no
+ResultInactive=no
+ResultActive=yes
+EOF
+    sudo tee /etc/polkit-1/localauthority/50-local.d/46-allow-update-repo.pkla >/dev/null <<'EOF'
+[Allow Package Management all Users]
+Identity=unix-user:*
+Action=org.freedesktop.packagekit.system-sources-refresh;org.freedesktop.packagekit.system-network-proxy-configure
+ResultAny=yes
+ResultInactive=yes
+ResultActive=yes
+EOF
+    sudo tee /etc/polkit-1/localauthority/50-local.d/48-allow-flatpak.pkla >/dev/null <<'EOF'
+[Allow Flatpak Repo Modify]
+Identity=unix-user:*
+Action=org.freedesktop.Flatpak.modify-repo
+ResultAny=yes
+ResultInactive=yes
+ResultActive=yes
+EOF
+    sudo tee /etc/polkit-1/localauthority/50-local.d/47-allow-networkd.pkla >/dev/null <<'EOF'
+[Allow Network Control all Users]
+Identity=unix-user:*
+Action=org.freedesktop.NetworkManager.network-control
+ResultAny=no
+ResultInactive=no
+ResultActive=yes
+EOF
+  fi
+}
+
+fix_env() {
+  if [ -f /etc/pam.d/xrdp-sesman ]; then
+    if ! grep -Fxq "session required pam_env.so readenv=1 user_readenv=0" /etc/pam.d/xrdp-sesman; then
+      log "Adding pam_env.so to /etc/pam.d/xrdp-sesman..."
+      sudo sed -i '1 a session required pam_env.so readenv=1 user_readenv=0' /etc/pam.d/xrdp-sesman
+    fi
+  fi
+}
+
+apply_fix_theme() {
+  if [ "$FIX_THEME" != "1" ]; then
+    return
+  fi
+  log "Applying multi-session warning & GNOME workaround..."
+  sudo tee /etc/profile.d/90-xrdp-default-desktop.sh >/dev/null <<EOF
+if [ -n "\$XRDP_SESSION" -a -z "\$DESKTOP_SESSION" ]; then
+  if loginctl session-status \$(loginctl show-user \$USER | sed -n -e "s/Sessions=//p") 2>/dev/null | grep Leader: | grep -sqE "gdm|sddm|lightdm"; then
+    if command -v xmessage >/dev/null 2>&1; then
+      printf "You are locally logged on.\nTo Remote Connect, logout from local session first." | xmessage -title Warning -buttons Exit -default Exit:1 -center -fg gold -bg black -file -
+    fi
+    exit 1
+  fi
+  export DESKTOP_SESSION="${DESKTOP_SESSION:-}"
+fi
+EOF
+  if [[ "$OS_DESC" == *"Ubuntu 24.04"* ]] && [[ "$DesktopVer" == *"GNOME"* ]]; then
+    sudo mkdir -p /etc/xdg/autostart
+    sudo tee /etc/xdg/autostart/workaround-xrdp.desktop >/dev/null <<'EOF'
+[Desktop Entry]
+Type=Application
+Name=workaround for xrdp
+Exec=sh -c 'if [ -n "$XRDP_SESSION" -a "$XDG_SESSION_TYPE" = "x11" ]; then sleep 2; timeout 0.5 xmessage -iconic x; fi'
+EOF
+  fi
+}
+
+install_gnome_tweaks() {
+  if [ "$INSTALL_GNOME_TWEAKS" = "1" ] && [[ "$DesktopVer" == *"GNOME"* ]]; then
+    log "Installing gnome-tweaks..."
+    sudo DEBIAN_FRONTEND=noninteractive apt-get install -y gnome-tweaks
+  fi
+}
+
 post_install_config() {
   if [ "$MODE" != "install" ]; then
     return
@@ -320,6 +488,15 @@ post_install_config() {
       sudo chown root:xrdp /etc/xrdp/rsakeys.ini
     fi
   fi
+
+  if [ "$DESKTOP_FIXES" = "1" ]; then
+    check_grdctl
+    allow_console
+    create_polkit
+    fix_env
+  fi
+  apply_fix_theme
+  install_gnome_tweaks
 
   sudo systemctl daemon-reload
   sudo systemctl enable xrdp.service xrdp-sesman.service >/dev/null
