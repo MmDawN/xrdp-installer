@@ -90,17 +90,19 @@ jobs:
       image: ubuntu:${{ matrix.ubuntu }}
     steps:
       - name: Bootstrap minimal tools inside container
+        shell: sh
         run: |
-          set -euo pipefail
+          set -eu
           export DEBIAN_FRONTEND=noninteractive
           apt-get update -qq
           apt-get install -y -qq --no-install-recommends \
-            ca-certificates curl git lsb-release sudo
+            bash ca-certificates curl git lsb-release sudo
 
       - name: Checkout xrdp-installer
         uses: actions/checkout@v4
 
       - name: Build xrdp + xorgxrdp .deb packages with H.264
+        shell: bash
         env:
           XRDP_TAG: ${{ needs.check-upstream.outputs.xrdp_tag }}
           XORGXRDP_TAG: ${{ needs.check-upstream.outputs.xorgxrdp_tag }}
