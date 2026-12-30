@@ -1,0 +1,13 @@
+# Build outputs & packaged debs
+debs/
+*.deb
+
+# Local /etc/xrdp backup created during install
+config-backup/
+
+# Logs
+*.log
+
+# OS noise
+.DS_Store
+Thumbs.db
