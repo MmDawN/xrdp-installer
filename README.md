@@ -1,0 +1,69 @@
+# xrdp-installer (H.264 Build)
+
+基于 [C-Nergy `xrdp-installer-1.6.1.sh`](https://www.c-nergy.be/downloads/xRDP/xrdp-installer-1.6.1.zip) 的编译参数整理，用于在 Ubuntu 22.04 / 24.04 / 26.04（含 LXD 容器）上可复现地编译支持 **H.264（`x264` + `openh264`）** 的 `xrdp` 与 `xorgxrdp`，并与 `lxc-4124` 上验证可用的 `xrdp 0.10.6.1` 编译选项保持一致。
+
+> 结构说明：`xrdp-installer` 为独立 Git 仓库，并已将 `neutrinolabs/xrdp`（`v0.10.8`）与 `neutrinolabs/xorgxrdp`（`v0.10.5`）作为 submodule 引入；克隆时请使用 `git clone --recursive` 或克隆后执行 `git submodule update --init --recursive`。
+
+## 用法
+
+### 1. 仅编译打包 `.deb`（推荐先用，不中断当前 RDP 会话）
+
+```bash
+# 如容器内需要通过代理访问 GitHub，先执行 clashctl on
+bash build-xrdp-h264.sh --build-only
+```
+
+生成的 `.deb` 包位于当前目录下的 `./debs/`（可用 `OUT_DIR` 自定义）。
+
+### 2. 编译并安装（自动保留现有 `/etc/xrdp/startwm.sh`）
+
+```bash
+bash build-xrdp-h264.sh --install
+```
+
+安装完成后会：
+- 备份并恢复原有的 `/etc/xrdp/startwm.sh`（避免覆盖精简 XFCE 启动脚本）；
+- 配置非 root `xrdp` 运行用户/组与 `rsakeys.ini` 权限（与 `xrdp-installer-1.6.1.sh` 一致）；
+- 重新加载 systemd 并重启 `xrdp-sesman` / `xrdp`（可用 `RESTART_SERVICE=0` 跳过自动重启）。
+
+### 3. 使用本地已拉取的源码离线编译（不重新 clone）
+
+```bash
+# 方式 A：直接指定本地源码目录（不会删除或覆盖原目录）
+XRDP_SRC_DIR=/path/to/xrdp XORGXRDP_SRC_DIR=/path/to/xorgxrdp \
+  bash build-xrdp-h264.sh --build-only
+
+# 方式 B：复用 $BUILD_DIR/xrdp 和 $BUILD_DIR/xorgxrdp
+SKIP_CLONE=1 bash build-xrdp-h264.sh --build-only
+```
+
+版本号会自动从 `XRDP_TAG` / `XORGXRDP_TAG`、`git describe --tags` 或 `configure.ac` 读取。
+
+## 常用环境变量
+
+| 变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `XRDP_TAG` | 最新稳定 release tag | 固定 `neutrinolabs/xrdp` 版本，例如 `v0.10.6.1` |
+| `XORGXRDP_TAG` | 最新稳定 release tag | 固定 `neutrinolabs/xorgxrdp` 版本，例如 `v0.10.5` |
+| `XRDP_SRC_DIR` | 空 | 使用本地已有 `xrdp` 源码目录，跳过拉取与清理 |
+| `XORGXRDP_SRC_DIR` | 空 | 使用本地已有 `xorgxrdp` 源码目录，跳过拉取与清理 |
+| `SKIP_CLONE` | `0` | 设为 `1` 时直接复用 `$BUILD_DIR/xrdp` 与 `$BUILD_DIR/xorgxrdp` |
+| `BUILD_DIR` | `$PWD`（当前目录） | 源码拉取与编译工作目录 |
+| `OUT_DIR` | `$BUILD_DIR/debs` | `.deb` 包输出目录 |
+| `JOBS` | `min(nproc, 16)` | `make` 并行度 |
+| `NON_ROOT_XRDP` | `1` | 安装时启用非 root `xrdp` 运行账号配置 |
+| `RESTART_SERVICE` | `1` | 安装完成后是否自动重启 `xrdp` 服务 |
+| `SKIP_DEPS` | `0` | 设为 `1` 时跳过 `apt-get install` 依赖安装 |
+
+## 验证 H.264 已编入
+
+```bash
+xrdp -v | grep -E 'x264|openh264'
+```
+
+应能看到：
+
+```text
+--enable-x264
+--enable-openh264
+```
