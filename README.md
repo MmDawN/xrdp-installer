@@ -61,6 +61,8 @@ bash build-xrdp-h264.sh --install-debs ./debs
 | `JOBS` | `min(nproc, 16)` | `make` 并行度 |
 | `NON_ROOT_XRDP` | `1` | 安装时启用非 root `xrdp` 运行账号配置 |
 | `KEEP_STARTWM` | `0` | 设为 `1` 时恢复安装前备份的 `/etc/xrdp/startwm.sh` |
+| `RENEW_CERT` | `0` | 设为 `1`（或传 `--renew-cert`）在安装时重签 `/etc/xrdp/{cert,key}.pem` 自签名证书并设为 `root:ssl-cert 640` |
+| `CERT_DAYS` | `3650` | `RENEW_CERT=1` 时的证书有效天数（默认 10 年） |
 | `DESKTOP_FIXES` | `1` | 安装时自动应用 `grdctl`（仅 GNOME）、`Xwrapper`、Polkit（含 `colord`/`flatpak`/KDE）、`pam_env` 修复；在无 GNOME/Polkit 的容器里自动跳过 |
 | `FIX_THEME` | `0` | 设为 `1`（或传 `--fix-theme`）写入多会话冲突弹窗及 Ubuntu 24.04 GNOME 黑屏规避脚本 |
 | `INSTALL_GNOME_TWEAKS` | `0` | 设为 `1`（或传 `--gnome-tweaks`）在 GNOME 环境下自动安装 `gnome-tweaks` |

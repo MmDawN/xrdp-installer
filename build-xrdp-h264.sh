@@ -19,6 +19,8 @@
 #   JOBS=16                   Parallel make jobs (default: min(nproc, 16))
 #   NON_ROOT_XRDP=1           Apply non-root xrdp runtime_user/group config on install (default: 1)
 #   KEEP_STARTWM=0            Restore previous /etc/xrdp/startwm.sh instead of using xrdp's new one (default: 0)
+#   RENEW_CERT=0              Regenerate /etc/xrdp/{cert,key}.pem self-signed cert on install (default: 0)
+#   CERT_DAYS=3650            Validity in days when RENEW_CERT=1 (default: 3650, 10 years)
 #   DESKTOP_FIXES=1           Apply grdctl, Xwrapper, Polkit & pam_env fixes (default: 1, auto-guarded)
 #   FIX_THEME=0               Write multi-session warning / GNOME 24.04 workaround (default: 0)
 #   INSTALL_GNOME_TWEAKS=0    Install gnome-tweaks when GNOME is detected (default: 0)
@@ -52,12 +54,16 @@ while [ $# -gt 0 ]; do
       FIX_THEME=1
       shift
       ;;
+    --renew-cert)
+      RENEW_CERT=1
+      shift
+      ;;
     --gnome-tweaks)
       INSTALL_GNOME_TWEAKS=1
       shift
       ;;
     -h|--help)
-      sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//'
+      sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     *)
@@ -72,6 +78,8 @@ BUILD_DIR="${BUILD_DIR:-$PWD}"
 OUT_DIR="${OUT_DIR:-$BUILD_DIR/debs}"
 NON_ROOT_XRDP="${NON_ROOT_XRDP:-1}"
 KEEP_STARTWM="${KEEP_STARTWM:-0}"
+RENEW_CERT="${RENEW_CERT:-0}"
+CERT_DAYS="${CERT_DAYS:-3650}"
 DESKTOP_FIXES="${DESKTOP_FIXES:-1}"
 FIX_THEME="${FIX_THEME:-0}"
 INSTALL_GNOME_TWEAKS="${INSTALL_GNOME_TWEAKS:-0}"
@@ -311,7 +319,7 @@ backup_config() {
   fi
   CONFIG_BACKUP="$BUILD_DIR/config-backup"
   mkdir -p "$CONFIG_BACKUP"
-  for f in /etc/xrdp/startwm.sh /etc/xrdp/xrdp.ini /etc/xrdp/sesman.ini; do
+  for f in /etc/xrdp/startwm.sh /etc/xrdp/xrdp.ini /etc/xrdp/sesman.ini /etc/xrdp/cert.pem /etc/xrdp/key.pem; do
     if [ -f "$f" ]; then
       sudo cp -a "$f" "$CONFIG_BACKUP/"
     fi
@@ -491,6 +499,23 @@ install_gnome_tweaks() {
   fi
 }
 
+renew_xrdp_cert() {
+  if [ "$RENEW_CERT" != "1" ]; then
+    return
+  fi
+  require_cmd openssl
+  log "Regenerating self-signed xrdp certificate (CN=$(hostname), ${CERT_DAYS} days)..."
+  sudo mkdir -p /etc/xrdp
+  sudo openssl req -x509 -newkey rsa:2048 -nodes \
+    -keyout /etc/xrdp/key.pem \
+    -out /etc/xrdp/cert.pem \
+    -days "$CERT_DAYS" \
+    -subj "/CN=$(hostname)"
+  sudo chown root:ssl-cert /etc/xrdp/key.pem
+  sudo chmod 640 /etc/xrdp/key.pem
+  sudo chmod 644 /etc/xrdp/cert.pem
+}
+
 post_install_config() {
   if [ "$MODE" = "build-only" ]; then
     return
@@ -524,6 +549,8 @@ post_install_config() {
       sudo chown root:xrdp /etc/xrdp/rsakeys.ini
     fi
   fi
+
+  renew_xrdp_cert
 
   if [ "$DESKTOP_FIXES" = "1" ]; then
     check_grdctl
