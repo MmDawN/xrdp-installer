@@ -15,14 +15,14 @@ bash build-xrdp-h264.sh --build-only
 
 生成的 `.deb` 包位于当前目录下的 `./debs/`（可用 `OUT_DIR` 自定义）。
 
-### 2. 编译并安装（自动保留现有 `/etc/xrdp/startwm.sh`）
+### 2. 编译并安装（默认使用新版 `/etc/xrdp/startwm.sh`）
 
 ```bash
 bash build-xrdp-h264.sh --install
 ```
 
 安装完成后会：
-- 备份并恢复原有的 `/etc/xrdp/startwm.sh`（避免覆盖精简 XFCE 启动脚本）；
+- 自动备份原有 `/etc/xrdp/` 配置到 `$BUILD_DIR/config-backup/`，默认使用 `xrdp` 新版 `/etc/xrdp/startwm.sh`（如需保留旧版可传 `KEEP_STARTWM=1`）；
 - 配置非 root `xrdp` 运行用户/组与 `rsakeys.ini` 权限（与 `xrdp-installer-1.6.1.sh` 一致）；
 - 重新加载 systemd 并重启 `xrdp-sesman` / `xrdp`（可用 `RESTART_SERVICE=0` 跳过自动重启）。
 
@@ -39,6 +39,14 @@ SKIP_CLONE=1 bash build-xrdp-h264.sh --build-only
 
 版本号会自动从 `XRDP_TAG` / `XORGXRDP_TAG`、`git describe --tags` 或 `configure.ac` 读取。
 
+### 4. 在其他同版本目标机安装已打包的 `.deb`（免重复编译）
+
+```bash
+bash build-xrdp-h264.sh --install-debs ./debs
+```
+
+会自动使用 `apt-get install` 补齐运行时依赖，并复用同一套配置备份、非 root `xrdp` 权限、`DESKTOP_FIXES`、`KEEP_STARTWM` 与服务重启逻辑。
+
 ## 常用环境变量
 
 | 变量 | 默认值 | 说明 |
@@ -52,6 +60,7 @@ SKIP_CLONE=1 bash build-xrdp-h264.sh --build-only
 | `OUT_DIR` | `$BUILD_DIR/debs` | `.deb` 包输出目录 |
 | `JOBS` | `min(nproc, 16)` | `make` 并行度 |
 | `NON_ROOT_XRDP` | `1` | 安装时启用非 root `xrdp` 运行账号配置 |
+| `KEEP_STARTWM` | `0` | 设为 `1` 时恢复安装前备份的 `/etc/xrdp/startwm.sh` |
 | `DESKTOP_FIXES` | `1` | 安装时自动应用 `grdctl`（仅 GNOME）、`Xwrapper`、Polkit（含 `colord`/`flatpak`/KDE）、`pam_env` 修复；在无 GNOME/Polkit 的容器里自动跳过 |
 | `FIX_THEME` | `0` | 设为 `1`（或传 `--fix-theme`）写入多会话冲突弹窗及 Ubuntu 24.04 GNOME 黑屏规避脚本 |
 | `INSTALL_GNOME_TWEAKS` | `0` | 设为 `1`（或传 `--gnome-tweaks`）在 GNOME 环境下自动安装 `gnome-tweaks` |

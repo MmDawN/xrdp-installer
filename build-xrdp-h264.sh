@@ -4,8 +4,9 @@
 # Matches the working xrdp 0.10.6.1 configure flags on lxc-4124.
 #
 # Usage:
-#   bash build-xrdp-h264.sh                 # Build and install (.deb via checkinstall), preserving startwm.sh
-#   bash build-xrdp-h264.sh --build-only    # Build .deb packages only, do NOT replace or restart running xrdp
+#   bash build-xrdp-h264.sh                      # Build and install (.deb via checkinstall)
+#   bash build-xrdp-h264.sh --build-only         # Build .deb packages only, do NOT replace or restart running xrdp
+#   bash build-xrdp-h264.sh --install-debs [DIR] # Install prebuilt .deb packages (default: $OUT_DIR) & apply configs
 #
 # Optional env overrides:
 #   XRDP_TAG=v0.10.6.1        Pin xrdp git tag (default: latest stable release tag)
@@ -17,6 +18,7 @@
 #   OUT_DIR="$BUILD_DIR/debs" Output directory for generated .deb packages
 #   JOBS=16                   Parallel make jobs (default: min(nproc, 16))
 #   NON_ROOT_XRDP=1           Apply non-root xrdp runtime_user/group config on install (default: 1)
+#   KEEP_STARTWM=0            Restore previous /etc/xrdp/startwm.sh instead of using xrdp's new one (default: 0)
 #   DESKTOP_FIXES=1           Apply grdctl, Xwrapper, Polkit & pam_env fixes (default: 1, auto-guarded)
 #   FIX_THEME=0               Write multi-session warning / GNOME 24.04 workaround (default: 0)
 #   INSTALL_GNOME_TWEAKS=0    Install gnome-tweaks when GNOME is detected (default: 0)
@@ -26,26 +28,40 @@
 set -euo pipefail
 
 MODE="install"
-for arg in "$@"; do
-  case "$arg" in
+DEBS_DIR=""
+while [ $# -gt 0 ]; do
+  case "$1" in
     --build-only)
       MODE="build-only"
+      shift
       ;;
     --install)
       MODE="install"
+      shift
+      ;;
+    --install-debs)
+      MODE="install-debs"
+      if [ $# -ge 2 ] && [[ "$2" != -* ]]; then
+        DEBS_DIR="$2"
+        shift 2
+      else
+        shift
+      fi
       ;;
     --fix-theme)
       FIX_THEME=1
+      shift
       ;;
     --gnome-tweaks)
       INSTALL_GNOME_TWEAKS=1
+      shift
       ;;
     -h|--help)
-      sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'
+      sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     *)
-      echo "ERROR: Unknown argument: $arg" >&2
+      echo "ERROR: Unknown argument: $1" >&2
       echo "Run with --help for usage." >&2
       exit 1
       ;;
@@ -55,6 +71,7 @@ done
 BUILD_DIR="${BUILD_DIR:-$PWD}"
 OUT_DIR="${OUT_DIR:-$BUILD_DIR/debs}"
 NON_ROOT_XRDP="${NON_ROOT_XRDP:-1}"
+KEEP_STARTWM="${KEEP_STARTWM:-0}"
 DESKTOP_FIXES="${DESKTOP_FIXES:-1}"
 FIX_THEME="${FIX_THEME:-0}"
 INSTALL_GNOME_TWEAKS="${INSTALL_GNOME_TWEAKS:-0}"
@@ -289,7 +306,7 @@ build_xorgxrdp() {
 }
 
 backup_config() {
-  if [ "$MODE" != "install" ]; then
+  if [ "$MODE" = "build-only" ]; then
     return
   fi
   CONFIG_BACKUP="$BUILD_DIR/config-backup"
@@ -300,6 +317,23 @@ backup_config() {
     fi
   done
   log "Backed up existing /etc/xrdp configs to $CONFIG_BACKUP"
+}
+
+install_debs() {
+  local dir="${DEBS_DIR:-$OUT_DIR}"
+  if [ ! -d "$dir" ]; then
+    echo "ERROR: DEBS_DIR does not exist: $dir" >&2
+    exit 1
+  fi
+  local abs_dir
+  abs_dir="$(cd "$dir" && pwd)"
+  local debs=("$abs_dir"/*.deb)
+  if [ ! -e "${debs[0]}" ]; then
+    echo "ERROR: No .deb packages found in $abs_dir" >&2
+    exit 1
+  fi
+  log "Installing prebuilt packages from $abs_dir ..."
+  sudo DEBIAN_FRONTEND=noninteractive apt-get install -y "${debs[@]}"
 }
 
 check_grdctl() {
@@ -458,15 +492,17 @@ install_gnome_tweaks() {
 }
 
 post_install_config() {
-  if [ "$MODE" != "install" ]; then
+  if [ "$MODE" = "build-only" ]; then
     return
   fi
 
-  # Preserve clean existing startwm.sh (especially important on LXC XFCE setups)
-  if [ -f "$BUILD_DIR/config-backup/startwm.sh" ]; then
-    log "Restoring previous /etc/xrdp/startwm.sh ..."
+  # Use xrdp's new startwm.sh by default (backup is always kept in $BUILD_DIR/config-backup/)
+  if [ "$KEEP_STARTWM" = "1" ] && [ -f "$BUILD_DIR/config-backup/startwm.sh" ]; then
+    log "KEEP_STARTWM=1, restoring previous /etc/xrdp/startwm.sh ..."
     sudo cp -a "$BUILD_DIR/config-backup/startwm.sh" /etc/xrdp/startwm.sh
     sudo chmod 755 /etc/xrdp/startwm.sh
+  else
+    log "Keeping new /etc/xrdp/startwm.sh from xrdp build (old copy backed up in $BUILD_DIR/config-backup/)."
   fi
 
   if [ "$NON_ROOT_XRDP" = "1" ]; then
@@ -512,6 +548,18 @@ post_install_config() {
 main() {
   check_os
   require_cmd dpkg-query
+
+  if [ "$MODE" = "install-debs" ]; then
+    backup_config
+    install_debs
+    post_install_config
+    echo
+    log "Done! Mode: $MODE"
+    log "Verification:"
+    xrdp -v | head -n 25 || true
+    return
+  fi
+
   detect_xorg_dev
   install_prereqs
   require_cmd git
