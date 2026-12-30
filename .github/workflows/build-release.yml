@@ -1,0 +1,178 @@
+name: Build and Release H.264 xrdp
+
+on:
+  schedule:
+    # Daily at 04:00 UTC (12:00 CST)
+    - cron: "0 4 * * *"
+  workflow_dispatch:
+    inputs:
+      xrdp_tag:
+        description: "Pin xrdp tag (leave empty for latest stable release)"
+        required: false
+        type: string
+      xorgxrdp_tag:
+        description: "Pin xorgxrdp tag (leave empty for latest stable release)"
+        required: false
+        type: string
+      force:
+        description: "Rebuild and overwrite even if release tag already exists"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: xrdp-release
+  cancel-in-progress: false
+
+jobs:
+  check-upstream:
+    name: Check upstream release tags
+    runs-on: ubuntu-latest
+    outputs:
+      xrdp_tag: ${{ steps.resolve.outputs.xrdp_tag }}
+      xorgxrdp_tag: ${{ steps.resolve.outputs.xorgxrdp_tag }}
+      release_tag: ${{ steps.resolve.outputs.release_tag }}
+      should_build: ${{ steps.resolve.outputs.should_build }}
+    steps:
+      - name: Resolve latest upstream tags and check existing release
+        id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_XRDP_TAG: ${{ inputs.xrdp_tag }}
+          INPUT_XORGXRDP_TAG: ${{ inputs.xorgxrdp_tag }}
+          INPUT_FORCE: ${{ inputs.force }}
+        run: |
+          set -euo pipefail
+
+          latest_tag() {
+            git ls-remote --tags --refs --sort="v:refname" "$1" \
+              | awk -F/ '{print $NF}' \
+              | grep -E '^v?[0-9]+\.[0-9]+(\.[0-9]+)*$' \
+              | tail -n 1
+          }
+
+          XRDP_TAG="${INPUT_XRDP_TAG:-$(latest_tag https://github.com/neutrinolabs/xrdp.git)}"
+          XORGXRDP_TAG="${INPUT_XORGXRDP_TAG:-$(latest_tag https://github.com/neutrinolabs/xorgxrdp.git)}"
+
+          if [ -z "$XRDP_TAG" ] || [ -z "$XORGXRDP_TAG" ]; then
+            echo "ERROR: Failed to resolve upstream tags." >&2
+            exit 1
+          fi
+
+          RELEASE_TAG="xrdp-${XRDP_TAG}-xorgxrdp-${XORGXRDP_TAG}"
+          SHOULD_BUILD="true"
+
+          if [ "$INPUT_FORCE" != "true" ] && gh release view "$RELEASE_TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            echo "Release $RELEASE_TAG already exists; skipping build."
+            SHOULD_BUILD="false"
+          fi
+
+          echo "xrdp_tag=$XRDP_TAG" >> "$GITHUB_OUTPUT"
+          echo "xorgxrdp_tag=$XORGXRDP_TAG" >> "$GITHUB_OUTPUT"
+          echo "release_tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
+          echo "should_build=$SHOULD_BUILD" >> "$GITHUB_OUTPUT"
+
+          echo "Resolved: xrdp=$XRDP_TAG, xorgxrdp=$XORGXRDP_TAG, release=$RELEASE_TAG, should_build=$SHOULD_BUILD"
+
+  build:
+    name: Build Ubuntu ${{ matrix.ubuntu }} .deb
+    needs: check-upstream
+    if: needs.check-upstream.outputs.should_build == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        ubuntu: ["22.04", "24.04", "26.04"]
+    container:
+      image: ubuntu:${{ matrix.ubuntu }}
+    steps:
+      - name: Bootstrap minimal tools inside container
+        run: |
+          set -euo pipefail
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends \
+            ca-certificates curl git lsb-release sudo
+
+      - name: Checkout xrdp-installer
+        uses: actions/checkout@v4
+
+      - name: Build xrdp + xorgxrdp .deb packages with H.264
+        env:
+          XRDP_TAG: ${{ needs.check-upstream.outputs.xrdp_tag }}
+          XORGXRDP_TAG: ${{ needs.check-upstream.outputs.xorgxrdp_tag }}
+          BUILD_DIR: /tmp/xrdp-build
+          OUT_DIR: /tmp/xrdp-debs
+        run: |
+          set -euo pipefail
+          bash ./build-xrdp-h264.sh --build-only
+
+          # Normalize filenames with Ubuntu version suffix for clear per-OS downloads
+          mkdir -p dist
+          for f in /tmp/xrdp-debs/*.deb; do
+            base="$(basename "$f" .deb)"
+            cp -f "$f" "dist/${base}_ubuntu${{ matrix.ubuntu }}.deb"
+          done
+          ls -lh dist/
+
+      - name: Upload Ubuntu ${{ matrix.ubuntu }} artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: xrdp-ubuntu-${{ matrix.ubuntu }}
+          path: dist/*.deb
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: [check-upstream, build]
+    if: needs.check-upstream.outputs.should_build == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all built .deb artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS and publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.check-upstream.outputs.release_tag }}
+          XRDP_TAG: ${{ needs.check-upstream.outputs.xrdp_tag }}
+          XORGXRDP_TAG: ${{ needs.check-upstream.outputs.xorgxrdp_tag }}
+        run: |
+          set -euo pipefail
+          cd artifacts
+          sha256sum *.deb > SHA256SUMS.txt
+          ls -lh
+
+          printf '%s\n' \
+            'Automated H.264-enabled `xrdp` + `xorgxrdp` packages built with `build-xrdp-h264.sh`.' \
+            '' \
+            "- **xrdp**: \`${XRDP_TAG}\` (\`--enable-x264 --enable-openh264 --enable-rfxcodec --enable-painter --enable-pixman --enable-fuse --enable-mp3lame --enable-fdkaac --enable-opus --enable-vsock --with-freetype2 --with-imlib2\`)" \
+            "- **xorgxrdp**: \`${XORGXRDP_TAG}\`" \
+            '- **Targets**: Ubuntu `22.04`, `24.04`, `26.04` (`amd64`)' \
+            '' \
+            '### Install on matching Ubuntu host' \
+            '```bash' \
+            '# Download the matching xrdp + xorgxrdp .deb files into ./debs, then:' \
+            'bash build-xrdp-h264.sh --install-debs ./debs' \
+            '# Optional: also regenerate a 10-year self-signed cert (root:ssl-cert 640)' \
+            'bash build-xrdp-h264.sh --install-debs ./debs --renew-cert' \
+            '```' \
+            '' \
+            'Verify checksums with `sha256sum -c SHA256SUMS.txt`.' \
+            > /tmp/release-notes.md
+
+          if gh release view "$RELEASE_TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" * --clobber --repo "${{ github.repository }}"
+            gh release edit "$RELEASE_TAG" --notes-file /tmp/release-notes.md --repo "${{ github.repository }}"
+          else
+            gh release create "$RELEASE_TAG" * \
+              --repo "${{ github.repository }}" \
+              --title "xrdp ${XRDP_TAG} / xorgxrdp ${XORGXRDP_TAG}" \
+              --notes-file /tmp/release-notes.md
+          fi

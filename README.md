@@ -81,3 +81,11 @@ xrdp -v | grep -E 'x264|openh264'
 --enable-x264
 --enable-openh264
 ```
+
+## 自动构建与 Release（GitHub Actions）
+
+工作流位于 [.github/workflows/build-release.yml](.github/workflows/build-release.yml)：
+
+- 每日定时检查 `neutrinolabs/xrdp` 与 `neutrinolabs/xorgxrdp` 最新稳定 release tag（也支持手动 `workflow_dispatch` 指定 tag 或强制重编）；
+- 若对应 `xrdp-<tag>-xorgxrdp-<tag>` Release 尚未存在，自动在 `ubuntu:22.04` / `ubuntu:24.04` / `ubuntu:26.04` 容器中复用 `build-xrdp-h264.sh --build-only` 编译打包；
+- 自动生成 `SHA256SUMS.txt` 并发布到 GitHub Releases，文件名附加 `_ubuntu<版本>.deb` 便于按系统下载。
