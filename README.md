@@ -15,6 +15,13 @@ curl -fsSL https://raw.githubusercontent.com/MmDawN/xrdp-installer/main/install-
 
 # 指定 Release tag
 curl -fsSL https://raw.githubusercontent.com/MmDawN/xrdp-installer/main/install-xrdp.sh | bash -s -- --tag xrdp-v0.10.8-xorgxrdp-v0.10.5
+
+# 通过 GitHub 加速前缀下载（免本地代理）
+curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/MmDawN/xrdp-installer/main/install-xrdp.sh | bash -s -- --gh-proxy https://gh-proxy.com
+
+# 通过本地 HTTP 代理下载（需先 export，确保管道两侧都生效）
+export https_proxy=http://127.0.0.1:7890
+curl -fsSL https://raw.githubusercontent.com/MmDawN/xrdp-installer/main/install-xrdp.sh | bash
 ```
 
 使用本地已下载的 `.deb` 安装（不联网）：
