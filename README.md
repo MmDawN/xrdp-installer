@@ -35,6 +35,7 @@ bash install-xrdp.sh --debs-dir ./debs
 | 参数 | 说明 |
 | --- | --- |
 | `-r` / `--remove` | 停用并卸载 `xrdp` 与 `xorgxrdp`（保留 `/etc/xrdp` 证书与配置） |
+| `--purge` | 完全清理（含 `-r`、删除 `/etc/xrdp`、脚本写入的规则、`./debs` 与 `./config-backup`） |
 | `--renew-cert` | 重签 `/etc/xrdp/{cert,key}.pem`（默认 10 年，可用 `--cert-days` 调整） |
 | `--gh-proxy <url>` | 为 Release `.deb` 下载加 GitHub 代理前缀（如 `https://gh-proxy.com`） |
 | `--keep-startwm` | 安装后恢复备份的旧版 `/etc/xrdp/startwm.sh` |

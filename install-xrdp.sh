@@ -10,9 +10,11 @@
 #   bash install-xrdp.sh --download-only     # Download & verify .deb files only (no install)
 #   bash install-xrdp.sh --renew-cert        # Also regenerate a 10-year self-signed xrdp cert
 #   bash install-xrdp.sh -r                  # Stop, disable and remove xrdp & xorgxrdp (keeps /etc/xrdp certs)
+#   bash install-xrdp.sh --purge             # Full cleanup: purge packages, /etc/xrdp, helper rules & local debs
 #
 # Options:
-#   -r, --remove          Stop, disable and remove xrdp & xorgxrdp packages
+#   -r, --remove          Stop, disable and remove xrdp & xorgxrdp packages (keeps /etc/xrdp)
+#   --purge               Full cleanup (implies -r; removes /etc/xrdp, helper rules, ./debs & ./config-backup)
 #   --repo <owner/name>   GitHub repo for releases (default: MmDawN/xrdp-installer)
 #   --tag <tag>           Specific GitHub Release tag (default: latest)
 #   --os <ver>            Override Ubuntu version suffix (e.g. 22.04, 24.04, 26.04)
@@ -54,12 +56,18 @@ RESTART_SERVICE="${RESTART_SERVICE:-1}"
 FIX_THEME="${FIX_THEME:-0}"
 INSTALL_GNOME_TWEAKS="${INSTALL_GNOME_TWEAKS:-0}"
 REMOVE_MODE="${REMOVE_MODE:-0}"
+PURGE_MODE="${PURGE_MODE:-0}"
 DesktopVer="${XDG_CURRENT_DESKTOP:-}"
 
 while [ $# -gt 0 ]; do
   case "$1" in
     -r|--remove|--uninstall)
       REMOVE_MODE=1
+      shift
+      ;;
+    --purge)
+      REMOVE_MODE=1
+      PURGE_MODE=1
       shift
       ;;
     --repo)
@@ -127,7 +135,7 @@ while [ $# -gt 0 ]; do
       shift
       ;;
     -h|--help)
-      sed -n '2,38p' "$0" | sed 's/^# \{0,1\}//'
+      sed -n '2,40p' "$0" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     *)
@@ -522,11 +530,30 @@ remove_xrdp() {
   log "Stopping and disabling xrdp services..."
   sudo systemctl disable --now xrdp.service xrdp-sesman.service >/dev/null 2>&1 || true
 
-  log "Removing xrdp and xorgxrdp packages (preserving /etc/xrdp configs and certs)..."
-  sudo DEBIAN_FRONTEND=noninteractive apt-get remove -y xrdp xorgxrdp || true
-  sudo systemctl daemon-reload
-
-  log "Done! xrdp and xorgxrdp have been removed."
+  if [ "$PURGE_MODE" = "1" ]; then
+    log "Purging xrdp and xorgxrdp packages..."
+    sudo DEBIAN_FRONTEND=noninteractive apt-get purge -y xrdp xorgxrdp || true
+    log "Removing /etc/xrdp and helper rule files created by this installer..."
+    sudo rm -rf /etc/xrdp
+    sudo rm -f \
+      /etc/polkit-1/rules.d/48-allow-flatpak.rules \
+      /etc/polkit-1/rules.d/49-allow-KDE-Power.rules \
+      /etc/polkit-1/rules.d/45-allow-networkmanager-xrdp.rules \
+      /etc/polkit-1/localauthority/50-local.d/45-allow-colord.pkla \
+      /etc/polkit-1/localauthority/50-local.d/46-allow-update-repo.pkla \
+      /etc/polkit-1/localauthority/50-local.d/47-allow-networkd.pkla \
+      /etc/polkit-1/localauthority/50-local.d/48-allow-flatpak.pkla \
+      /etc/profile.d/90-xrdp-default-desktop.sh \
+      /etc/xdg/autostart/workaround-xrdp.desktop
+    rm -rf "$OUT_DIR" "$BACKUP_DIR"
+    sudo systemctl daemon-reload
+    log "Done! xrdp has been purged (system user 'xrdp', 45-allow-colord.rules, Xwrapper.config and shared deps kept)."
+  else
+    log "Removing xrdp and xorgxrdp packages (preserving /etc/xrdp configs and certs)..."
+    sudo DEBIAN_FRONTEND=noninteractive apt-get remove -y xrdp xorgxrdp || true
+    sudo systemctl daemon-reload
+    log "Done! xrdp and xorgxrdp have been removed. Use --purge for full cleanup."
+  fi
 }
 
 main() {
