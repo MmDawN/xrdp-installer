@@ -14,6 +14,7 @@
 #   --repo <owner/name>   GitHub repo for releases (default: MmDawN/xrdp-installer)
 #   --tag <tag>           Specific GitHub Release tag (default: latest)
 #   --os <ver>            Override Ubuntu version suffix (e.g. 22.04, 24.04, 26.04)
+#   --gh-proxy <prefix>   Optional GitHub download proxy prefix (e.g. https://gh-proxy.com)
 #   --debs-dir <dir>      Use local directory containing .deb files (skips download)
 #   --out-dir <dir>       Directory to save downloaded .deb files (default: ./debs)
 #   --backup-dir <dir>    Directory to back up existing /etc/xrdp files (default: ./config-backup)
@@ -28,7 +29,7 @@
 #   --gnome-tweaks        Install gnome-tweaks when GNOME is detected
 #
 # Matching env overrides:
-#   REPO, RELEASE_TAG, OS_VER, DEBS_DIR, OUT_DIR, BACKUP_DIR, DOWNLOAD_ONLY,
+#   REPO, RELEASE_TAG, OS_VER, GH_PROXY, DEBS_DIR, OUT_DIR, BACKUP_DIR, DOWNLOAD_ONLY,
 #   KEEP_STARTWM, RENEW_CERT, CERT_DAYS, DESKTOP_FIXES, NON_ROOT_XRDP,
 #   RESTART_SERVICE, FIX_THEME, INSTALL_GNOME_TWEAKS
 
@@ -37,6 +38,7 @@ set -euo pipefail
 REPO="${REPO:-MmDawN/xrdp-installer}"
 RELEASE_TAG="${RELEASE_TAG:-}"
 OS_VER="${OS_VER:-}"
+GH_PROXY="${GH_PROXY:-}"
 DEBS_DIR="${DEBS_DIR:-}"
 OUT_DIR="${OUT_DIR:-$PWD/debs}"
 BACKUP_DIR="${BACKUP_DIR:-$PWD/config-backup}"
@@ -63,6 +65,10 @@ while [ $# -gt 0 ]; do
       ;;
     --os)
       OS_VER="$2"
+      shift 2
+      ;;
+    --gh-proxy)
+      GH_PROXY="$2"
       shift 2
       ;;
     --debs-dir)
@@ -114,7 +120,7 @@ while [ $# -gt 0 ]; do
       shift
       ;;
     -h|--help)
-      sed -n '2,35p' "$0" | sed 's/^# \{0,1\}//'
+      sed -n '2,36p' "$0" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     *)
@@ -212,11 +218,17 @@ for asset in data.get("assets") or []:
 
   local downloaded_debs=()
   local has_sums=0
+  local proxy_prefix="${GH_PROXY%/}"
+  [ -n "$proxy_prefix" ] && log "Using GitHub download proxy prefix: $proxy_prefix"
   for entry in "${assets[@]}"; do
-    local name url
+    local name url dl_url
     IFS=$'\t' read -r name url <<< "$entry"
+    dl_url="$url"
+    if [ -n "$proxy_prefix" ]; then
+      dl_url="${proxy_prefix}/${url}"
+    fi
     log "  -> $name"
-    curl -fL --progress-bar -o "$DEBS_DIR/$name" "$url"
+    curl -fL --progress-bar -o "$DEBS_DIR/$name" "$dl_url"
     if [ "$name" = "SHA256SUMS.txt" ]; then
       has_sums=1
     else

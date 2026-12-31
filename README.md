@@ -28,6 +28,7 @@ bash install-xrdp.sh --debs-dir ./debs
 | 参数 | 说明 |
 | --- | --- |
 | `--renew-cert` | 重签 `/etc/xrdp/{cert,key}.pem`（默认 10 年，可用 `--cert-days` 调整） |
+| `--gh-proxy <url>` | 为 Release `.deb` 下载加 GitHub 代理前缀（如 `https://gh-proxy.com`） |
 | `--keep-startwm` | 安装后恢复备份的旧版 `/etc/xrdp/startwm.sh` |
 | `--download-only` | 仅下载并校验 `.deb`，不安装 |
 | `--no-restart` | 安装后不自动重启 `xrdp` 服务 |
