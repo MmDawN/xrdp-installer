@@ -110,7 +110,7 @@ jobs:
           OUT_DIR: /tmp/xrdp-debs
         run: |
           set -euo pipefail
-          bash ./build-xrdp-h264.sh --build-only
+          bash ./build-xrdp-h264.sh
 
           # Normalize filenames with Ubuntu version suffix for clear per-OS downloads
           mkdir -p dist
@@ -158,12 +158,16 @@ jobs:
             "- **xorgxrdp**: \`${XORGXRDP_TAG}\`" \
             '- **Targets**: Ubuntu `22.04`, `24.04`, `26.04` (`amd64`)' \
             '' \
-            '### Install on matching Ubuntu host' \
+            '### One-line install on Ubuntu 22.04 / 24.04 / 26.04 (no git clone needed)' \
             '```bash' \
-            '# Download the matching xrdp + xorgxrdp .deb files into ./debs, then:' \
-            'bash build-xrdp-h264.sh --install-debs ./debs' \
+            "curl -fsSL https://raw.githubusercontent.com/${{ github.repository }}/main/install-xrdp.sh | bash -s -- --tag ${RELEASE_TAG}" \
             '# Optional: also regenerate a 10-year self-signed cert (root:ssl-cert 640)' \
-            'bash build-xrdp-h264.sh --install-debs ./debs --renew-cert' \
+            "curl -fsSL https://raw.githubusercontent.com/${{ github.repository }}/main/install-xrdp.sh | bash -s -- --tag ${RELEASE_TAG} --renew-cert" \
+            '```' \
+            '' \
+            '### Or install manually downloaded .deb files' \
+            '```bash' \
+            'bash install-xrdp.sh --debs-dir ./debs' \
             '```' \
             '' \
             'Verify checksums with `sha256sum -c SHA256SUMS.txt`.' \
