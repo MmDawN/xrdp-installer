@@ -278,7 +278,14 @@ install_debs() {
   fi
   log "Installing packages from $abs_dir ..."
   sudo DEBIAN_FRONTEND=noninteractive apt-get update -qq
-  sudo DEBIAN_FRONTEND=noninteractive apt-get install -y "${debs[@]}"
+  # Prevent dpkg conffile prompts (fatal when piped via `curl ... | bash`)
+  # and ensure ssl-cert / xserver-xorg-core are marked manual so autoremove keeps them
+  sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
+    -o Dpkg::Options::="--force-confdef" \
+    -o Dpkg::Options::="--force-confold" \
+    "${debs[@]}"
+  sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
+    ssl-cert xserver-xorg-core >/dev/null || true
 }
 
 renew_xrdp_cert() {
