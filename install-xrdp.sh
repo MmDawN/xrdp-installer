@@ -243,7 +243,7 @@ for asset in data.get("assets") or []:
       dl_url="${proxy_prefix}/${url}"
     fi
     log "  -> $name"
-    curl -fL --progress-bar -o "$DEBS_DIR/$name" "$dl_url"
+    curl -fL --connect-timeout 15 --retry 2 -o "$DEBS_DIR/$name" "$dl_url"
     if [ "$name" = "SHA256SUMS.txt" ]; then
       has_sums=1
     else
