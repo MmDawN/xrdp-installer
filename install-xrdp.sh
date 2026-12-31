@@ -305,10 +305,14 @@ install_debs() {
 
 renew_xrdp_cert() {
   if [ "$RENEW_CERT" != "1" ]; then
-    return
+    if [ -f /etc/xrdp/cert.pem ] && [ -f /etc/xrdp/key.pem ]; then
+      return
+    fi
+    log "Missing /etc/xrdp/cert.pem or key.pem; generating a fallback self-signed certificate..."
+  else
+    log "Regenerating self-signed xrdp certificate (CN=$(hostname), ${CERT_DAYS} days)..."
   fi
   require_cmd openssl
-  log "Regenerating self-signed xrdp certificate (CN=$(hostname), ${CERT_DAYS} days)..."
   sudo mkdir -p /etc/xrdp
   sudo openssl req -x509 -newkey rsa:2048 -nodes \
     -keyout /etc/xrdp/key.pem \
