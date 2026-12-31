@@ -9,8 +9,10 @@
 #   bash install-xrdp.sh --debs-dir ./debs   # Install local .deb files without downloading
 #   bash install-xrdp.sh --download-only     # Download & verify .deb files only (no install)
 #   bash install-xrdp.sh --renew-cert        # Also regenerate a 10-year self-signed xrdp cert
+#   bash install-xrdp.sh -r                  # Stop, disable and remove xrdp & xorgxrdp (keeps /etc/xrdp certs)
 #
 # Options:
+#   -r, --remove          Stop, disable and remove xrdp & xorgxrdp packages
 #   --repo <owner/name>   GitHub repo for releases (default: MmDawN/xrdp-installer)
 #   --tag <tag>           Specific GitHub Release tag (default: latest)
 #   --os <ver>            Override Ubuntu version suffix (e.g. 22.04, 24.04, 26.04)
@@ -51,10 +53,15 @@ NON_ROOT_XRDP="${NON_ROOT_XRDP:-1}"
 RESTART_SERVICE="${RESTART_SERVICE:-1}"
 FIX_THEME="${FIX_THEME:-0}"
 INSTALL_GNOME_TWEAKS="${INSTALL_GNOME_TWEAKS:-0}"
+REMOVE_MODE="${REMOVE_MODE:-0}"
 DesktopVer="${XDG_CURRENT_DESKTOP:-}"
 
 while [ $# -gt 0 ]; do
   case "$1" in
+    -r|--remove|--uninstall)
+      REMOVE_MODE=1
+      shift
+      ;;
     --repo)
       REPO="$2"
       shift 2
@@ -120,7 +127,7 @@ while [ $# -gt 0 ]; do
       shift
       ;;
     -h|--help)
-      sed -n '2,36p' "$0" | sed 's/^# \{0,1\}//'
+      sed -n '2,38p' "$0" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     *)
@@ -511,7 +518,23 @@ post_install_config() {
   fi
 }
 
+remove_xrdp() {
+  log "Stopping and disabling xrdp services..."
+  sudo systemctl disable --now xrdp.service xrdp-sesman.service >/dev/null 2>&1 || true
+
+  log "Removing xrdp and xorgxrdp packages (preserving /etc/xrdp configs and certs)..."
+  sudo DEBIAN_FRONTEND=noninteractive apt-get remove -y xrdp xorgxrdp || true
+  sudo systemctl daemon-reload
+
+  log "Done! xrdp and xorgxrdp have been removed."
+}
+
 main() {
+  if [ "$REMOVE_MODE" = "1" ]; then
+    remove_xrdp
+    return
+  fi
+
   detect_os
 
   if [ -z "$DEBS_DIR" ]; then
